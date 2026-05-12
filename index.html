@@ -30,6 +30,18 @@
       user-select: none;
     }
 
+
+    .creator-credit {
+      font-size: 13px;
+      line-height: 1;
+      font-weight: 600;
+      letter-spacing: .01em;
+      color: #9a9a9a;
+      margin-bottom: 14px;
+      pointer-events: none;
+      user-select: none;
+    }
+
     /* ══════════════════════════════════════
        DROP ZONE
     ══════════════════════════════════════ */
@@ -320,6 +332,8 @@
   </style>
 </head>
 <body>
+
+<div class="creator-credit">by Yuliia Zinovatna</div>
 
 <!-- ── Drop zone ── -->
 <div id="dropZone">
@@ -753,52 +767,105 @@ async function exportCard() {
 
   btnExport.disabled = true;
   exportStatus.style.opacity = '1';
-  exportStatus.textContent   = 'Знімаємо…';
+  exportStatus.textContent   = 'Зберігаємо…';
   await new Promise(r => setTimeout(r, 50));
 
-  const card = document.getElementById('card');
-
-  /* 1. Заморозити картку в плаский стан (без 3D-перспективи),
-        інакше html2canvas знімає тільки 2D-проекцію */
-  const prevTransform = card.style.transform;
-  const prevAnimation = card.style.animation;
-  card.classList.add('active');
-  card.style.transform = 'rotateX(0deg) rotateY(0deg)';
-  card.style.animation = 'none';
-
-  /* Дати браузеру перемалювати */
-  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-
   try {
-    /* 2. html2canvas знімає DOM-елемент з усіма CSS-шарами,
-          blend-modes, canvas-елементами тощо */
-    const captured = await html2canvas(card, {
-      scale:           EXP_W / card.offsetWidth,  /* масштаб до 858px */
-      useCORS:         true,
-      allowTaint:      true,
-      backgroundColor: null,                       /* зберегти прозорість */
-      logging:         false,
-      imageTimeout:    0,
-    });
+    /*
+      FIX:
+      Не используем html2canvas для PNG-экспорта.
+      Он плохо рендерит mix-blend-mode/canvas-слои и даёт белые квадраты.
+      Вместо этого экспортируем базовое изображение карточки напрямую
+      и вручную дорисовываем верхнюю радужную полоску + мягкую рамку.
+    */
+    const out = document.createElement('canvas');
+    out.width  = EXP_W;
+    out.height = EXP_H;
+    const ctx = out.getContext('2d', { alpha: true });
 
-    /* 3. Результат — canvas 858×(auto). Обрізаємо по висоті до 498 */
-    const out    = document.createElement('canvas');
-    out.width    = EXP_W;
-    out.height   = EXP_H;
-    const ctx    = out.getContext('2d');
+    ctx.clearRect(0, 0, EXP_W, EXP_H);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
-    /* Центруємо знімок вертикально якщо пропорції не збіглися */
-    const srcH   = Math.min(captured.height, EXP_H);
-    const offsetY = Math.round((captured.height - srcH) / 2);
-    ctx.drawImage(captured, 0, offsetY, EXP_W, srcH, 0, 0, EXP_W, srcH);
+    const radius = 30;
 
-    /* 4. Завантажити */
-    exportStatus.textContent = 'Зберігаємо…';
-    await new Promise(r => setTimeout(r, 30));
+    function roundedRect(ctx, x, y, w, h, r) {
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+    }
 
-    const link    = document.createElement('a');
+    ctx.save();
+    roundedRect(ctx, 0, 0, EXP_W, EXP_H, radius);
+    ctx.clip();
+
+    /* object-fit: cover вручную, чтобы карточка не искажалась */
+    const img = cardImg;
+    await img.decode?.().catch(() => {});
+
+    const iw = img.naturalWidth || EXP_W;
+    const ih = img.naturalHeight || EXP_H;
+    const scale = Math.max(EXP_W / iw, EXP_H / ih);
+    const sw = EXP_W / scale;
+    const sh = EXP_H / scale;
+    const sx = (iw - sw) / 2;
+    const sy = (ih - sh) / 2;
+
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, EXP_W, EXP_H);
+
+    /* Лёгкий пластиковый глянец, без html2canvas и без белых квадратов */
+    const plastic = ctx.createLinearGradient(0, 0, EXP_W, EXP_H);
+    plastic.addColorStop(0, 'rgba(255,255,255,0.10)');
+    plastic.addColorStop(0.38, 'rgba(255,255,255,0.025)');
+    plastic.addColorStop(0.62, 'rgba(0,0,0,0.018)');
+    plastic.addColorStop(1, 'rgba(255,255,255,0.08)');
+    ctx.fillStyle = plastic;
+    ctx.fillRect(0, 0, EXP_W, EXP_H);
+
+    /* Радужная верхняя полоска */
+    const grad = ctx.createLinearGradient(0, 0, EXP_W, 0);
+    grad.addColorStop(0,    'rgba(255,255,255,0)');
+    grad.addColorStop(0.06, 'rgba(255,80,180,0)');
+    grad.addColorStop(0.10, 'rgba(255,80,180,0.75)');
+    grad.addColorStop(0.22, 'rgba(80,200,255,0.75)');
+    grad.addColorStop(0.36, 'rgba(120,255,120,0.60)');
+    grad.addColorStop(0.50, 'rgba(255,220,60,0.72)');
+    grad.addColorStop(0.64, 'rgba(200,80,255,0.75)');
+    grad.addColorStop(0.78, 'rgba(255,80,120,0.75)');
+    grad.addColorStop(0.90, 'rgba(255,80,180,0.75)');
+    grad.addColorStop(0.94, 'rgba(255,80,180,0)');
+    grad.addColorStop(1,    'rgba(255,255,255,0)');
+
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 3;
+    ctx.lineCap = 'round';
+    const half = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(half, radius);
+    ctx.quadraticCurveTo(half, half, radius, half);
+    ctx.lineTo(EXP_W - radius, half);
+    ctx.quadraticCurveTo(EXP_W - half, half, EXP_W - half, radius);
+    ctx.stroke();
+
+    /* Тонкая физическая рамка */
+    ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+    ctx.lineWidth = 1;
+    roundedRect(ctx, 0.5, 0.5, EXP_W - 1, EXP_H - 1, radius);
+    ctx.stroke();
+
+    ctx.restore();
+
+    const link = document.createElement('a');
     link.download = 'id-card-858x498.png';
-    link.href     = out.toDataURL('image/png');
+    link.href = out.toDataURL('image/png');
     link.click();
 
     exportStatus.textContent = '✓ Готово';
@@ -807,16 +874,11 @@ async function exportCard() {
     exportStatus.textContent = '✗ Помилка';
   }
 
-  /* 5. Відновити 3D-анімацію */
-  card.style.transform = prevTransform;
-  card.style.animation = prevAnimation;
-  card.classList.remove('active');
-
   setTimeout(() => {
     exportStatus.style.opacity = '0';
     btnExport.disabled = false;
     setTimeout(() => { exportStatus.textContent = ''; }, 300);
-  }, 2200);
+  }, 2000);
 }
 
 /* ═══════════════════════════════════════════════════════
@@ -856,10 +918,27 @@ function exportHTML() {
   }
   body {
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
     user-select: none;
     font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+  }
+  .creator-credit {
+    font-size: 13px;
+    line-height: 1;
+    font-weight: 600;
+    letter-spacing: .01em;
+    color: #9a9a9a;
+    margin-bottom: 14px;
+    pointer-events: none;
+    user-select: none;
+  }
+  .export-toolbar-spacer {
+    height: 53px;
+    margin-top: 22px;
+    visibility: hidden;
+    pointer-events: none;
   }
   .scene { perspective: 1500px; }
   #card {
@@ -931,6 +1010,8 @@ function exportHTML() {
 </head>
 <body>
 
+<div class="creator-credit">by Yuliia Zinovatna</div>
+
 <div class="scene">
   <div id="card">
     <div class="lyr" id="lBase">
@@ -946,6 +1027,8 @@ function exportHTML() {
     <canvas class="lyr" id="lStrip"></canvas>
   </div>
 </div>
+
+<div class="export-toolbar-spacer" aria-hidden="true"></div>
 
 <script>
 (function () {
